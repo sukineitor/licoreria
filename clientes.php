@@ -13,28 +13,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
         
         if ($action === 'create' || $action === 'update') {
-            $nombre = cleanInput($_POST['nombre'] ?? '');
-            $apellido = cleanInput($_POST['apellido'] ?? '');
-            $documento = cleanInput($_POST['documento'] ?? '');
+            $nombre = trim(cleanInput($_POST['nombre'] ?? ''));
+            $apellido = trim(cleanInput($_POST['apellido'] ?? ''));
+            $documento = trim(cleanInput($_POST['documento'] ?? ''));
             $telefono = cleanInput($_POST['telefono'] ?? '');
             $email = cleanInput($_POST['email'] ?? '');
             $direccion = cleanInput($_POST['direccion'] ?? '');
-            
-            if (empty($nombre)) {
+
+            // Validaciones básicas
+            if ($nombre === '') {
                 $error = 'El nombre es requerido';
+            } elseif (preg_match('/\\d/', $nombre) || ($apellido !== '' && preg_match('/\\d/', $apellido))) {
+                $error = 'El nombre y apellido no deben contener números';
             } else {
                 try {
+                    // Prevención de duplicados
                     if ($action === 'create') {
+                        if ($documento !== '') {
+                            $stmt = $pdo->prepare('SELECT id FROM clientes WHERE documento = ? AND activo = 1 LIMIT 1');
+                            $stmt->execute([$documento]);
+                            if ($stmt->fetch()) throw new Exception('Ya existe un cliente con el mismo documento');
+                        } else {
+                            $stmt = $pdo->prepare('SELECT id FROM clientes WHERE nombre = ? AND apellido = ? AND activo = 1 LIMIT 1');
+                            $stmt->execute([$nombre, $apellido]);
+                            if ($stmt->fetch()) throw new Exception('Ya existe un cliente con el mismo nombre y apellido');
+                        }
                         $stmt = $pdo->prepare("INSERT INTO clientes (nombre, apellido, documento, telefono, email, direccion) VALUES (?, ?, ?, ?, ?, ?)");
                         $stmt->execute([$nombre, $apellido, $documento, $telefono, $email, $direccion]);
                         $message = 'Cliente creado exitosamente';
                     } else {
                         $id = (int)($_POST['id'] ?? 0);
+                        if ($documento !== '') {
+                            $stmt = $pdo->prepare('SELECT id FROM clientes WHERE documento = ? AND id <> ? AND activo = 1 LIMIT 1');
+                            $stmt->execute([$documento, $id]);
+                            if ($stmt->fetch()) throw new Exception('Otro cliente ya usa este documento');
+                        } else {
+                            $stmt = $pdo->prepare('SELECT id FROM clientes WHERE nombre = ? AND apellido = ? AND id <> ? AND activo = 1 LIMIT 1');
+                            $stmt->execute([$nombre, $apellido, $id]);
+                            if ($stmt->fetch()) throw new Exception('Otro cliente con el mismo nombre y apellido ya existe');
+                        }
                         $stmt = $pdo->prepare("UPDATE clientes SET nombre = ?, apellido = ?, documento = ?, telefono = ?, email = ?, direccion = ? WHERE id = ?");
                         $stmt->execute([$nombre, $apellido, $documento, $telefono, $email, $direccion, $id]);
                         $message = 'Cliente actualizado exitosamente';
                     }
-                } catch (PDOException $e) {
+                } catch (Exception $e) {
                     $error = 'Error: ' . $e->getMessage();
                 }
             }
@@ -133,13 +155,13 @@ $clientes = $stmt->fetchAll();
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label for="nombre" class="form-label">Nombre *</label>
-                                    <input type="text" class="form-control" id="nombre" name="nombre" required>
+                                    <input type="text" class="form-control" id="nombre" name="nombre" required pattern="[A-Za-zÀ-ÿ\s]+" title="Solo letras y espacios">
                                 </div>
                             </div>
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label for="apellido" class="form-label">Apellido</label>
-                                    <input type="text" class="form-control" id="apellido" name="apellido">
+                                    <input type="text" class="form-control" id="apellido" name="apellido" pattern="[A-Za-zÀ-ÿ\s]+" title="Solo letras y espacios">
                                 </div>
                             </div>
                         </div>

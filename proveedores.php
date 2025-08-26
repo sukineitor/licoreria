@@ -13,27 +13,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $action = $_POST['action'] ?? '';
         
         if ($action === 'create' || $action === 'update') {
-            $nombre = cleanInput($_POST['nombre'] ?? '');
-            $contacto = cleanInput($_POST['contacto'] ?? '');
+            $nombre = trim(cleanInput($_POST['nombre'] ?? ''));
+            $contacto = trim(cleanInput($_POST['contacto'] ?? ''));
             $telefono = cleanInput($_POST['telefono'] ?? '');
             $email = cleanInput($_POST['email'] ?? '');
             $direccion = cleanInput($_POST['direccion'] ?? '');
-            
-            if (empty($nombre)) {
+
+            if ($nombre === '') {
                 $error = 'El nombre es requerido';
+            } elseif (preg_match('/\\d/', $nombre) || ($contacto !== '' && preg_match('/\\d/', $contacto))) {
+                $error = 'Nombre y contacto no deben contener números';
             } else {
                 try {
                     if ($action === 'create') {
+                        // Duplicado por nombre
+                        $stmt = $pdo->prepare('SELECT id FROM proveedores WHERE nombre = ? AND activo = 1 LIMIT 1');
+                        $stmt->execute([$nombre]);
+                        if ($stmt->fetch()) throw new Exception('Ya existe un proveedor con ese nombre');
+
                         $stmt = $pdo->prepare("INSERT INTO proveedores (nombre, contacto, telefono, email, direccion) VALUES (?, ?, ?, ?, ?)");
                         $stmt->execute([$nombre, $contacto, $telefono, $email, $direccion]);
                         $message = 'Proveedor creado exitosamente';
                     } else {
                         $id = (int)($_POST['id'] ?? 0);
+                        $stmt = $pdo->prepare('SELECT id FROM proveedores WHERE nombre = ? AND id <> ? AND activo = 1 LIMIT 1');
+                        $stmt->execute([$nombre, $id]);
+                        if ($stmt->fetch()) throw new Exception('Otro proveedor con ese nombre ya existe');
+
                         $stmt = $pdo->prepare("UPDATE proveedores SET nombre = ?, contacto = ?, telefono = ?, email = ?, direccion = ? WHERE id = ?");
                         $stmt->execute([$nombre, $contacto, $telefono, $email, $direccion, $id]);
                         $message = 'Proveedor actualizado exitosamente';
                     }
-                } catch (PDOException $e) {
+                } catch (Exception $e) {
                     $error = 'Error: ' . $e->getMessage();
                 }
             }
@@ -134,13 +145,13 @@ $proveedores = $stmt->fetchAll();
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label for="nombre" class="form-label">Nombre *</label>
-                                    <input type="text" class="form-control" id="nombre" name="nombre" required>
+                                    <input type="text" class="form-control" id="nombre" name="nombre" required pattern="[A-Za-zÀ-ÿ\s]+" title="Solo letras y espacios">
                                 </div>
                             </div>
                             <div class="col-md-6">
                                 <div class="mb-3">
                                     <label for="contacto" class="form-label">Persona de Contacto</label>
-                                    <input type="text" class="form-control" id="contacto" name="contacto">
+                                    <input type="text" class="form-control" id="contacto" name="contacto" pattern="[A-Za-zÀ-ÿ\s]+" title="Solo letras y espacios">
                                 </div>
                             </div>
                         </div>

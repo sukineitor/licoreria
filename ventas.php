@@ -17,52 +17,85 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $productos = json_decode($_POST['productos'] ?? '[]', true);
             $metodo_pago = cleanInput($_POST['metodo_pago'] ?? 'efectivo');
             $descuento = (float)($_POST['descuento'] ?? 0);
-            
-            if (empty($productos)) {
+
+            if (!is_array($productos) || empty($productos)) {
                 $error = 'Debe agregar al menos un producto';
             } else {
                 try {
                     $pdo->beginTransaction();
-                    
-                    // Generar número de venta
-                    $numero_venta = 'V' . date('Ymd') . '-' . str_pad(rand(1, 9999), 4, '0', STR_PAD_LEFT);
-                    
-                    // Calcular totales
-                    $subtotal = 0;
-                    foreach ($productos as $producto) {
-                        $subtotal += $producto['cantidad'] * $producto['precio'];
+
+                    // Normalizar y deduplicar líneas (sumando cantidades por producto)
+                    $lineas = [];
+                    foreach ($productos as $p) {
+                        $pid = (int)($p['id'] ?? 0);
+                        $cant = (int)($p['cantidad'] ?? 0);
+                        if ($pid <= 0 || $cant <= 0) continue;
+                        if (!isset($lineas[$pid])) $lineas[$pid] = 0;
+                        $lineas[$pid] += $cant;
                     }
-                    
+                    if (empty($lineas)) {
+                        throw new Exception('Productos inválidos en la solicitud');
+                    }
+
+                    // Validar contra stock y tomar precios desde la BD
+                    $subtotal = 0.0;
+                    $detalles = [];
+                    $placeholders = implode(',', array_fill(0, count($lineas), '?'));
+                    $stmt = $pdo->prepare("SELECT id, precio_venta, stock, nombre FROM productos WHERE id IN ($placeholders) AND activo = 1 FOR UPDATE");
+                    $stmt->execute(array_keys($lineas));
+                    $dbProductosRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+                    $dbProductos = [];
+                    foreach ($dbProductosRows as $r) { $dbProductos[(int)$r['id']] = $r; }
+
+                    foreach ($lineas as $pid => $cantidad) {
+                        if (!isset($dbProductos[$pid])) {
+                            throw new Exception('Producto no encontrado o inactivo');
+                        }
+                        $row = $dbProductos[$pid];
+                        $precio_unit = (float)$row['precio_venta'];
+                        $stock_disp = (int)$row['stock'];
+                        if ($cantidad > $stock_disp) {
+                            throw new Exception('Stock insuficiente para "' . $row['nombre'] . '". Disponible: ' . $stock_disp);
+                        }
+                        $sub = $cantidad * $precio_unit;
+                        $subtotal += $sub;
+                        $detalles[] = [
+                            'producto_id' => $pid,
+                            'cantidad' => $cantidad,
+                            'precio_unitario' => $precio_unit,
+                            'subtotal' => $sub
+                        ];
+                    }
+
                     $impuestos = $subtotal * 0.19; // IVA 19%
                     $total = $subtotal + $impuestos - $descuento;
-                    
+
+                    // Generar número de venta
+                    $numero_venta = 'V' . date('Ymd') . '-' . str_pad(rand(1, 9999), 4, '0', STR_PAD_LEFT);
+
                     // Insertar venta
                     $stmt = $pdo->prepare("INSERT INTO ventas (numero_venta, cliente_id, usuario_id, subtotal, descuento, impuestos, total, metodo_pago) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
                     $stmt->execute([$numero_venta, $cliente_id, $_SESSION['user_id'], $subtotal, $descuento, $impuestos, $total, $metodo_pago]);
-                    
                     $venta_id = $pdo->lastInsertId();
-                    
+
                     // Insertar detalles y actualizar stock
-                    foreach ($productos as $producto) {
-                        // Insertar detalle
-                        $stmt = $pdo->prepare("INSERT INTO detalle_ventas (venta_id, producto_id, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?)");
-                        $subtotal_item = $producto['cantidad'] * $producto['precio'];
-                        $stmt->execute([$venta_id, $producto['id'], $producto['cantidad'], $producto['precio'], $subtotal_item]);
-                        
-                        // Actualizar stock
-                        $stmt = $pdo->prepare("UPDATE productos SET stock = stock - ? WHERE id = ?");
-                        $stmt->execute([$producto['cantidad'], $producto['id']]);
-                        
-                        // Registrar movimiento de inventario
-                        $stmt = $pdo->prepare("INSERT INTO movimientos_inventario (producto_id, tipo_movimiento, cantidad, motivo, usuario_id) VALUES (?, 'salida', ?, ?, ?)");
-                        $stmt->execute([$producto['id'], $producto['cantidad'], "Venta #$numero_venta", $_SESSION['user_id']]);
+                    $stmtDet = $pdo->prepare("INSERT INTO detalle_ventas (venta_id, producto_id, cantidad, precio_unitario, subtotal) VALUES (?, ?, ?, ?, ?)");
+                    $stmtStock = $pdo->prepare("UPDATE productos SET stock = stock - ? WHERE id = ? AND stock >= ?");
+                    $stmtMov = $pdo->prepare("INSERT INTO movimientos_inventario (producto_id, tipo_movimiento, cantidad, motivo, usuario_id) VALUES (?, 'salida', ?, ?, ?)");
+
+                    foreach ($detalles as $d) {
+                        $stmtDet->execute([$venta_id, $d['producto_id'], $d['cantidad'], $d['precio_unitario'], $d['subtotal']]);
+                        $stmtStock->execute([$d['cantidad'], $d['producto_id'], $d['cantidad']]);
+                        if ($stmtStock->rowCount() !== 1) {
+                            throw new Exception('No se pudo descontar stock para un producto (cambio concurrente o stock insuficiente)');
+                        }
+                        $stmtMov->execute([$d['producto_id'], $d['cantidad'], "Venta #$numero_venta", $_SESSION['user_id']]);
                     }
-                    
+
                     $pdo->commit();
                     $message = "Venta #$numero_venta registrada exitosamente";
-                    
-                } catch (PDOException $e) {
-                    $pdo->rollBack();
+                } catch (Exception $e) {
+                    if ($pdo->inTransaction()) $pdo->rollBack();
                     $error = 'Error al procesar la venta: ' . $e->getMessage();
                 }
             }

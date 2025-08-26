@@ -17,18 +17,26 @@ function renderTablaVenta() {
     document.getElementById('productosJson').value = '[]'
     return
   }
+  let invalido = false
   productosVenta.forEach((p, idx) => {
     const tr = document.createElement('tr')
+    const excede = p.cantidad > p.stock
+    if (excede) invalido = true
+    tr.className = excede ? 'table-danger' : ''
+    const warning = excede ? `<div class="text-danger small">Stock insuficiente. Disponible: ${p.stock}</div>` : ''
     tr.innerHTML = `
       <td>${p.nombre}</td>
       <td>$${formato(p.precio)}</td>
-      <td style="max-width:120px"><input type="number" min="1" max="${p.stock}" value="${p.cantidad}" class="form-control form-control-sm" onchange="cambiarCantidad(${idx}, this.value)"></td>
+      <td style="max-width:160px">
+        <input type="number" min="1" max="${p.stock}" value="${p.cantidad}" class="form-control form-control-sm" onchange="cambiarCantidad(${idx}, this.value)" oninput="cambiarCantidad(${idx}, this.value)">
+        ${warning}
+      </td>
       <td>$${formato(p.cantidad * p.precio)}</td>
       <td><button class="btn btn-sm btn-outline-danger" onclick="quitarProducto(${idx})">Quitar</button></td>
     `
     tbody.appendChild(tr)
   })
-  document.getElementById('btnProcesarVenta').disabled = false
+  document.getElementById('btnProcesarVenta').disabled = invalido === true ? true : false
   document.getElementById('productosJson').value = JSON.stringify(productosVenta.map(p => ({ id: p.id, cantidad: p.cantidad, precio: p.precio_venta ?? p.precio })))
   actualizarResumen()
 }
@@ -86,3 +94,17 @@ if (buscarProducto) {
 }
 
 document.getElementById('descuento')?.addEventListener('input', actualizarResumen)
+
+// Evitar enviar si alguna cantidad supera stock, con mensaje claro
+const ventaForm = document.getElementById('ventaForm')
+if (ventaForm) {
+  ventaForm.addEventListener('submit', (e) => {
+    for (const p of productosVenta) {
+      if (p.cantidad > p.stock) {
+        e.preventDefault()
+        alert(`Stock insuficiente para "${p.nombre}". Disponible: ${p.stock}. Ajuste la cantidad.`)
+        return
+      }
+    }
+  })
+}
