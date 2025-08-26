@@ -1,0 +1,29 @@
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Logs / temp
+*.log
+logs/
+/tmp/
+/cache/
+
+# Env / secrets
+.env
+.env.*
+config.php
+
+# Dependencies
+vendor/
+node_modules/
+
+# Build / artifacts
+/dist/
+/build/
+
+# Misc
+*.bak
+*.swp
+*.tmp
