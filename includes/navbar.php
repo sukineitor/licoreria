@@ -2,7 +2,7 @@
     <div class="container">
         <a class="navbar-brand d-flex align-items-center" href="index.php">
             <img src="logo.jpeg" alt="Logo" class="logo-brand me-2">
-            <span>Licorería</span>
+            <span>Elixir</span>
         </a>
         
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
